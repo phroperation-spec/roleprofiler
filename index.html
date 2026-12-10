@@ -1952,14 +1952,14 @@ function idaReportBlock(){
 const AP_STATUSES=["Ongoing","On Hold","Completed"];
 const AP_QUARTERS=["Q1","Q2","Q3","Q4"];
 const AP_STATUS_COLOR={"Ongoing":"#2F6FB0","On Hold":"#B4541E","Completed":"#186A54"};
-const AP_FIELD_LABELS={desc:"Development Plan Description",year:"Target Year",quarter:"Target Quarter",status:"Status",remarks:"Remarks"};
+const AP_FIELD_LABELS={desc:"Development Plan Description",indicator:"Success Indicator",year:"Target Year",quarter:"Target Quarter",status:"Status",remarks:"Remarks"};
 let apOpenHistory={};
 let _apFocusVal={};
 function actorName(){ return authUser?authUser.username:"(signed out)"; }
-function apBlankItem(id){ return {id, desc:"", year:"", quarter:"", status:"", remarks:"", createdAt:Date.now(), createdBy:actorName(), updatedAt:0, updatedBy:"", history:[]}; }
+function apBlankItem(id){ return {id, desc:"", indicator:"", year:"", quarter:"", status:"", remarks:"", createdAt:Date.now(), createdBy:actorName(), updatedAt:0, updatedBy:"", history:[]}; }
 function apNewId(){ return "ap_"+Date.now()+"_"+Math.random().toString(36).slice(2,7); }
 function apNorm(it){
-  return {id:String(it.id||apNewId()), desc:String(it.desc??""), year:String(it.year??""), quarter:String(it.quarter??""),
+  return {id:String(it.id||apNewId()), desc:String(it.desc??""), indicator:String(it.indicator??""), year:String(it.year??""), quarter:String(it.quarter??""),
     status:String(it.status??""), remarks:String(it.remarks??""), createdAt:Number(it.createdAt)||0, createdBy:String(it.createdBy??""),
     updatedAt:Number(it.updatedAt)||0, updatedBy:String(it.updatedBy??""),
     history:(Array.isArray(it.history)?it.history:(it.history&&typeof it.history==="object"?Object.values(it.history):[])).map(h=>Object.assign({},h)),
@@ -1978,7 +1978,7 @@ function actionPlan(){
 function apStrip(it){ const o=Object.assign({},it); if(!o.removedAt){ delete o.removedAt; delete o.removedBy; } return o; }
 function apSave(ap){ patchSession({actionPlan:{items:ap.items.map(apStrip), removed:ap.removed.map(apStrip), updatedAt:Date.now()}}); }
 function apMutate(fn){ const ap=actionPlan(); fn(ap); apSave(ap); }
-function apIsBlank(it){ return !it.desc.trim()&&!it.year&&!it.quarter&&!it.status&&!it.remarks.trim(); }
+function apIsBlank(it){ return !it.desc.trim()&&!it.indicator.trim()&&!it.year&&!it.quarter&&!it.status&&!it.remarks.trim(); }
 function apSetValue(id,field,value){ apMutate(ap=>{ const it=ap.items.find(x=>x.id===id); if(!it) return; it[field]=value; it.updatedAt=Date.now(); it.updatedBy=actorName(); }); }
 function apLog(id,field,from,to,by){ apMutate(ap=>{ const it=ap.items.find(x=>x.id===id); if(!it) return; it.history.push({at:Date.now(),by:by||actorName(),field,from:String(from??""),to:String(to??"")}); }); }
 function apAdd(){ apMutate(ap=>{ const it=apBlankItem(apNewId()); it.history.push({at:Date.now(),by:actorName(),field:"entry",from:"",to:"Created"}); ap.items.push(it); }); }
@@ -2045,6 +2045,7 @@ function apEntryRow(it,idx){
     <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
       <span class="badge" style="margin-top:20px">${idx+1}</span>
       <label style="flex:1 1 300px;min-width:220px">${lbl("Development Plan Description",true)}<textarea class="ev" data-apf="${esc(it.id)}|desc" placeholder="e.g. Attend Leadership Essentials training and lead one cross-team project">${esc(it.desc)}</textarea></label>
+      <label style="flex:1 1 260px;min-width:200px">${lbl("Success Indicator",true)}<textarea class="ev" data-apf="${esc(it.id)}|indicator" placeholder="How will we know it worked? e.g. Training certificate on file; project delivered on time with ≥4/5 stakeholder rating">${esc(it.indicator)}</textarea></label>
       <label style="flex:0 0 112px">${lbl("Target Year",true)}${apSelect(it.id,"year",apYearOptions(it.year),it.year,"— Year —")}</label>
       <label style="flex:0 0 112px">${lbl("Target Quarter",true)}${apSelect(it.id,"quarter",AP_QUARTERS,it.quarter,"— Qtr —")}</label>
       <label style="flex:0 0 140px">${lbl("Status",true)}${apSelect(it.id,"status",AP_STATUSES,it.status,"— Status —")}</label>
@@ -2068,7 +2069,7 @@ function apMissingRemarksCount(ap){ return ap.items.filter(i=>i.status==="On Hol
 function actionPlanCard(){
   const ap=actionPlan(); const e=emp();
   const missing=apMissingRemarksCount(ap);
-  const incomplete=ap.items.filter(i=>!apIsBlank(i)&&(!i.desc.trim()||!i.year||!i.quarter||!i.status)).length;
+  const incomplete=ap.items.filter(i=>!apIsBlank(i)&&(!i.desc.trim()||!i.indicator.trim()||!i.year||!i.quarter||!i.status)).length;
   return `<div class="card" style="padding:16px;margin-bottom:16px">
     <div class="between" style="margin-bottom:4px">
       <div class="eyebrow">DEVELOPMENT ACTION PLAN</div>
@@ -2080,7 +2081,7 @@ function actionPlanCard(){
     </div>
     ${!e.employeeId?`<div style="font-size:11.5px;color:var(--warn);background:var(--warnSoft);border-radius:8px;padding:7px 10px;margin-bottom:10px">No employee selected — this plan is a scratch draft and isn't saved against anyone.</div>`:""}
     <div id="apMissing" style="font-size:11.5px;color:var(--gwcRed);background:#FDF1F0;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-weight:600;${missing?"":"display:none"}">${missing} entr${missing===1?"y is":"ies are"} On Hold without remarks — remarks are required.</div>
-    ${incomplete?`<div style="font-size:11.5px;color:var(--warn);margin-bottom:10px">${incomplete} entr${incomplete===1?"y is":"ies are"} missing a required field (description, year, quarter or status).</div>`:""}
+    ${incomplete?`<div style="font-size:11.5px;color:var(--warn);margin-bottom:10px">${incomplete} entr${incomplete===1?"y is":"ies are"} missing a required field (description, success indicator, year, quarter or status).</div>`:""}
     <div>${ap.items.map(apEntryRow).join("")||`<div style="font-size:12px;color:var(--faint);font-style:italic;margin-bottom:10px">No entries yet.</div>`}</div>
     <div class="row" style="gap:10px;flex-wrap:wrap">
       <button id="apAdd" class="btn btn-ghost" title="Add a development action" style="display:flex;align-items:center;gap:6px;padding:7px 14px;font-size:13px;border-style:dashed">＋ Add development action</button>
@@ -2126,15 +2127,15 @@ function wireActionPlan(refresh){
 function exportActionPlan(){
   if(typeof XLSX==="undefined"){ alert("Excel export isn't available right now — check your connection and try again."); return; }
   const ap=actionPlan(); const e=emp();
-  const rows=[["Entry ID","Development Plan Description","Target Year","Target Quarter","Status","Remarks","Created","Created By","Last Updated","Updated By"]];
-  ap.items.forEach(it=>rows.push([it.id,it.desc,it.year,it.quarter,it.status,it.remarks,apFmt(it.createdAt),it.createdBy,apFmt(it.updatedAt),it.updatedBy]));
+  const rows=[["Entry ID","Development Plan Description","Success Indicator","Target Year","Target Quarter","Status","Remarks","Created","Created By","Last Updated","Updated By"]];
+  ap.items.forEach(it=>rows.push([it.id,it.desc,it.indicator,it.year,it.quarter,it.status,it.remarks,apFmt(it.createdAt),it.createdBy,apFmt(it.updatedAt),it.updatedBy]));
   const hist=[["Entry ID","Description","Date / Time","Changed By","Field","From","To"]];
   ap.items.concat(ap.removed).forEach(it=>it.history.forEach(h=>hist.push([it.id,it.desc,apFmt(h.at),h.by||"",AP_FIELD_LABELS[h.field]||(h.field==="entry"?"Entry":h.field),h.from||"",h.to||""])));
-  const rem=[["Entry ID","Development Plan Description","Target Year","Target Quarter","Status","Remarks","Removed","Removed By"]];
-  ap.removed.forEach(it=>rem.push([it.id,it.desc,it.year,it.quarter,it.status,it.remarks,apFmt(it.removedAt),it.removedBy]));
+  const rem=[["Entry ID","Development Plan Description","Success Indicator","Target Year","Target Quarter","Status","Remarks","Removed","Removed By"]];
+  ap.removed.forEach(it=>rem.push([it.id,it.desc,it.indicator,it.year,it.quarter,it.status,it.remarks,apFmt(it.removedAt),it.removedBy]));
   const info=[["Employee",e.name||"(no employee selected)"],["Position",e.position||""],["Current Job Grade",e.currentJG||""],["Target / Aspired Job Grade",e.targetJG||""],["Business Unit",state.bu],["Exported",apFmt(Date.now())],["Exported By",actorName()],["Note","Edit the 'Development Action Plan' sheet and import it back. Keep the Entry ID column so existing rows update instead of duplicating; leave Entry ID blank for new rows. Status: Ongoing / On Hold / Completed (remarks required for On Hold). Quarter: Q1–Q4."]];
   const wb=XLSX.utils.book_new();
-  const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=[{wch:22},{wch:60},{wch:11},{wch:13},{wch:12},{wch:45},{wch:20},{wch:14},{wch:20},{wch:14}];
+  const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=[{wch:22},{wch:60},{wch:45},{wch:11},{wch:13},{wch:12},{wch:45},{wch:20},{wch:14},{wch:20},{wch:14}];
   XLSX.utils.book_append_sheet(wb,ws,"Development Action Plan");
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(hist),"Change History");
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rem),"Removed Entries");
@@ -2158,12 +2159,12 @@ function importActionPlan(file,refresh){
     const by=actorName()+" (Excel import)";
     rows.forEach((row,i)=>{
       const rn=i+2;
-      const idK=fk(row,[/entry\s*id/i,/^id$/i]), dK=fk(row,[/description/i,/development\s*plan/i,/^plan$/i]), yK=fk(row,[/year/i]), qK=fk(row,[/quarter/i,/^q$/i]), sK=fk(row,[/status/i]), rK=fk(row,[/remark/i]);
-      const rec={desc:String(dK?row[dK]:"").trim(), year:apNormYear(yK?row[yK]:""), quarter:apNormQuarter(qK?row[qK]:""), status:apNormStatus(sK?row[sK]:""), remarks:String(rK?row[rK]:"").trim()};
+      const idK=fk(row,[/entry\s*id/i,/^id$/i]), dK=fk(row,[/description/i,/development\s*plan/i,/^plan$/i]), iK=fk(row,[/success/i,/indicator/i,/measure/i,/kpi/i]), yK=fk(row,[/year/i]), qK=fk(row,[/quarter/i,/^q$/i]), sK=fk(row,[/status/i]), rK=fk(row,[/remark/i]);
+      const rec={desc:String(dK?row[dK]:"").trim(), indicator:String(iK?row[iK]:"").trim(), year:apNormYear(yK?row[yK]:""), quarter:apNormQuarter(qK?row[qK]:""), status:apNormStatus(sK?row[sK]:""), remarks:String(rK?row[rK]:"").trim()};
       if(rec.year===null){ warnings.push(`Row ${rn}: Target Year "${row[yK]}" isn't a 4-digit year — left blank.`); rec.year=""; }
       if(rec.quarter===null){ warnings.push(`Row ${rn}: Target Quarter "${row[qK]}" isn't Q1–Q4 — left blank.`); rec.quarter=""; }
       if(rec.status===null){ warnings.push(`Row ${rn}: Status "${row[sK]}" isn't Ongoing / On Hold / Completed — left blank.`); rec.status=""; }
-      if(!rec.desc&&!rec.year&&!rec.quarter&&!rec.status&&!rec.remarks) return;
+      if(!rec.desc&&!rec.indicator&&!rec.year&&!rec.quarter&&!rec.status&&!rec.remarks) return;
       if(rec.status==="On Hold"&&!rec.remarks) warnings.push(`Row ${rn}: On Hold without remarks — please add remarks after importing.`);
       const id=idK?String(row[idK]).trim():"";
       const existing=id?ap.items.find(x=>x.id===id):null;
@@ -2177,7 +2178,7 @@ function importActionPlan(file,refresh){
         ap.items.push(it); added++;
       }
     });
-    if(!added&&!updated){ alert(unchanged?"Nothing to import — every row already matches the current plan.":"No usable rows found. Use the columns from an exported plan: Development Plan Description, Target Year, Target Quarter, Status, Remarks."); return; }
+    if(!added&&!updated){ alert(unchanged?"Nothing to import — every row already matches the current plan.":"No usable rows found. Use the columns from an exported plan: Development Plan Description, Success Indicator, Target Year, Target Quarter, Status, Remarks."); return; }
     if(!confirm(`Import Development Action Plan from "${file.name}"?\n\n${added} new entr${added===1?"y":"ies"}, ${updated} updated${unchanged?`, ${unchanged} unchanged`:""}.${warnings.length?`\n\nWarnings:\n${warnings.slice(0,12).join("\n")}${warnings.length>12?`\n…and ${warnings.length-12} more`:""}`:""}\n\nExisting entries not in the file are kept. Every change is recorded in the change history.`)) return;
     if(added) ap.items=ap.items.filter(it=>!(apIsBlank(it)&&!it.history.length&&!it.updatedAt)); // drop untouched blank placeholders
     apSave(ap);
@@ -2191,10 +2192,11 @@ function actionPlanReportBlock(){
   return `<div style="margin-bottom:20px">
     <div class="eyebrow" style="margin-bottom:6px">DEVELOPMENT ACTION PLAN</div>
     ${items.length?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden"><table>
-      <thead><tr style="background:var(--paper)"><th>#</th><th>Development Plan Description</th><th style="text-align:center">Target</th><th style="text-align:center">Status</th><th>Remarks</th><th>Last Updated</th></tr></thead>
+      <thead><tr style="background:var(--paper)"><th>#</th><th>Development Plan Description</th><th>Success Indicator</th><th style="text-align:center">Target</th><th style="text-align:center">Status</th><th>Remarks</th><th>Last Updated</th></tr></thead>
       <tbody>${items.map((it,i)=>`<tr style="border-top:1px solid var(--lineSoft)">
         <td class="tnum">${i+1}</td>
         <td style="white-space:pre-wrap">${esc(it.desc)||'<span class="muted">—</span>'}</td>
+        <td style="white-space:pre-wrap">${esc(it.indicator)||'<span class="muted">—</span>'}</td>
         <td class="tnum" style="text-align:center;white-space:nowrap">${esc([it.quarter,it.year].filter(Boolean).join(" ")||"—")}</td>
         <td style="text-align:center">${it.status?`<span class="cmp-pill" style="background:${AP_STATUS_COLOR[it.status]};color:#fff;border:1px solid ${AP_STATUS_COLOR[it.status]}">${esc(it.status)}</span>`:'<span class="muted">—</span>'}</td>
         <td style="white-space:pre-wrap;${it.status==="On Hold"&&!it.remarks.trim()?"color:var(--gwcRed);font-weight:600":""}">${it.remarks.trim()?esc(it.remarks):(it.status==="On Hold"?"Remarks required":'<span class="muted">—</span>')}</td>
@@ -2387,7 +2389,7 @@ function submitChecklist(){
   const rpDone=["trust","together","better"].every(f=>normGwcVal(rp[f]||""));
   const rsDone=["get","want","capacity"].every(f=>normGwcVal(g[f]||""));
   const items=actionPlan().items.filter(i=>!apIsBlank(i));
-  const complete=items.filter(i=>i.desc.trim()&&i.year&&i.quarter&&i.status);
+  const complete=items.filter(i=>i.desc.trim()&&i.indicator.trim()&&i.year&&i.quarter&&i.status);
   const holdNoRemarks=items.filter(i=>i.status==="On Hold"&&!i.remarks.trim()).length;
   return [
     ["Employee selected", !!e.employeeId],
@@ -2397,7 +2399,7 @@ function submitChecklist(){
     ["Right Person — all 3 criteria rated", rpDone],
     ["Right Seat — all 3 criteria rated", rsDone],
     ["Development Action Plan — at least one complete entry", complete.length>0],
-    ["Development Action Plan — every entry has description, year, quarter and status", items.length>0 && complete.length===items.length],
+    ["Development Action Plan — every entry has description, success indicator, year, quarter and status", items.length>0 && complete.length===items.length],
     ["On Hold entries have remarks", holdNoRemarks===0]
   ];
 }
@@ -2602,7 +2604,7 @@ function adminDashboard(){
   for(let i=0;i<6;i++){ qs.push({y:String(y),q:"Q"+q}); q++; if(q>4){q=1;y++;} }
   const maxQ=Math.max(1,...qs.map(x=>acts.filter(a=>a.year===x.y&&a.quarter===x.q&&a.status!=="Completed").length));
   const timeline=qs.map(x=>{ const l=acts.filter(a=>a.year===x.y&&a.quarter===x.q&&a.status!=="Completed"); return hbar(`${x.q} ${x.y}`,l.length,maxQ,"#2F6FB0",`${x.q} ${x.y}: ${l.map(a=>a.emp.name+" — "+a.desc).join("; ")||"none"}`); }).join("");
-  const listRows=(list,showRemarks)=>list.length?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden;margin-top:6px"><table><thead><tr style="background:var(--paper)"><th>Employee</th><th>Action</th><th>Target</th><th>Status</th>${showRemarks?"<th>Remarks</th>":""}</tr></thead><tbody>${list.slice(0,15).map(a=>`<tr style="border-top:1px solid var(--lineSoft)"><td style="font-weight:600">${esc(a.emp.name)}</td><td>${esc(a.desc)}</td><td class="tnum" style="white-space:nowrap">${esc(a.quarter)} ${esc(a.year)}</td><td><span class="cmp-pill" style="background:${AP_STATUS_COLOR[a.status]||"#999"};color:#fff">${esc(a.status||"—")}</span></td>${showRemarks?`<td style="${a.remarks.trim()?"":"color:var(--gwcRed);font-weight:600"}">${esc(a.remarks.trim()||"Remarks missing")}</td>`:""}</tr>`).join("")}</tbody></table></div>${list.length>15?`<div style="font-size:11px;color:var(--faint);margin-top:4px">+${list.length-15} more in the Excel export</div>`:""}`:`<div style="font-size:12px;color:var(--faint);font-style:italic;margin-top:6px">None.</div>`;
+  const listRows=(list,showRemarks)=>list.length?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden;margin-top:6px"><table><thead><tr style="background:var(--paper)"><th>Employee</th><th>Action</th><th>Success Indicator</th><th>Target</th><th>Status</th>${showRemarks?"<th>Remarks</th>":""}</tr></thead><tbody>${list.slice(0,15).map(a=>`<tr style="border-top:1px solid var(--lineSoft)"><td style="font-weight:600">${esc(a.emp.name)}</td><td>${esc(a.desc)}</td><td style="color:var(--sub)">${esc(a.indicator||"—")}</td><td class="tnum" style="white-space:nowrap">${esc(a.quarter)} ${esc(a.year)}</td><td><span class="cmp-pill" style="background:${AP_STATUS_COLOR[a.status]||"#999"};color:#fff">${esc(a.status||"—")}</span></td>${showRemarks?`<td style="${a.remarks.trim()?"":"color:var(--gwcRed);font-weight:600"}">${esc(a.remarks.trim()||"Remarks missing")}</td>`:""}</tr>`).join("")}</tbody></table></div>${list.length>15?`<div style="font-size:11px;color:var(--faint);margin-top:4px">+${list.length-15} more in the Excel export</div>`:""}`:`<div style="font-size:12px;color:var(--faint);font-style:italic;margin-top:6px">None.</div>`;
   const apSec=dashSection("Development action plan tracking","Status of every action across the evaluated population, what's due in the next six quarters, and what needs follow-up.",
     `${stackBar(apParts,acts.length)}
     <div class="flexwrap" style="margin-top:16px;gap:24px">
@@ -2648,8 +2650,8 @@ function exportDashboard(){
   trainingNeeds(rows).forEach(t=>tna.push([t.item.label,t.rated,t.below,t.planner,t.training,t.avg??"",t.names.join(", "),t.progs.join("; ")]));
   const gaps=[["Employee","Business Unit","Competency","Importance","Gap","Suggested Action"]];
   rows.forEach(r=>COMP_ITEMS.forEach(it=>{ const g=r.gaps[it.key]; if(g&&g.gap!=null) gaps.push([r.name,r.unit,it.label,["","Low","Med","High"][g.importance]||"",g.gap,g.action||""]); }));
-  const acts=[["Employee","Business Unit","Development Plan Description","Target Year","Target Quarter","Status","Remarks","Overdue","Last Updated","Updated By"]];
-  rows.forEach(r=>r.acts.forEach(a=>acts.push([r.name,r.unit,a.desc,a.year,a.quarter,a.status,a.remarks,a.overdue?"Yes":"",apFmt(a.updatedAt),a.updatedBy])));
+  const acts=[["Employee","Business Unit","Development Plan Description","Success Indicator","Target Year","Target Quarter","Status","Remarks","Overdue","Last Updated","Updated By"]];
+  rows.forEach(r=>r.acts.forEach(a=>acts.push([r.name,r.unit,a.desc,a.indicator||"",a.year,a.quarter,a.status,a.remarks,a.overdue?"Yes":"",apFmt(a.updatedAt),a.updatedBy])));
   const wb=XLSX.utils.book_new();
   [["Employees",emp],["Training Needs",tna],["Competency Gaps",gaps],["Action Plans",acts]].forEach(([n,d])=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(d),n));
   XLSX.writeFile(wb,`ld-dashboard-${dashUnit==="_all"?"all-units":dashUnit.replace(/[^A-Za-z0-9]+/g,"-")}-${new Date().toISOString().slice(0,10)}.xlsx`);
