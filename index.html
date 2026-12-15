@@ -393,6 +393,7 @@ async function pullFromCloud(){
     const data=snap.val();
     if(data){
       if(!(data.cfg && Number(data.cfg.schemaVersion)>=SCHEMA_VERSION)) cloudBackupBeforeUpgrade(data);
+      cloudBackupBeforeNewVersion(data); // one-time copy per uploaded build, before this version changes anything
       applyRemoteData(data);
       const stamp=_lastKnownUpdatedAt?new Date(_lastKnownUpdatedAt).toLocaleTimeString():"";
       updateSyncBadge("synced",stamp);
@@ -894,7 +895,7 @@ function competency(){
   };
 }
 function itemState(key){ return Object.assign({importance:0,actual:0,remark:""}, (competency().items||{})[key]||{}); }
-function setGwc(field,val){ const c=competency(); c.gwc[field]=(c.gwc[field]===val)?"":val; patchSession({competency:c}); }
+function setGwc(field,val){ const c=competency(); c.gwc[field]=(c.gwc[field]===val)?"":val; patchSession({competency:c}); if(typeof syncIdaNotes==="function") syncIdaNotes("rs"); }
 function setGwcNotes(v){ const c=competency(); c.gwc.notes=v; patchSession({competency:c}); }
 function setItemField(key,field,val){ const c=competency(); const items=Object.assign({},c.items); items[key]=Object.assign({importance:0,actual:0},items[key]||{},{[field]:val}); c.items=items; patchSession({competency:c}); }
 function resetAllCompetencyItems(){ const c=competency(); c.items={}; patchSession({competency:c}); }
@@ -1544,7 +1545,14 @@ function actualFromEval(item){
 // Renders the Development Plan cell for one competency row, anchored to that row's Gap Evaluation result.
 // famId (a job family id from state.cfg.families) scopes the training list to the job family tied to the
 // employee's Job Progression Standard level — programs uploaded under "All Families" always show too.
-function devPlanCell(item,gap,famId){
+function trainingListFor(compKey,famId){
+  ensureDevPlanShape();
+  const byFam=state.cfg.devPlan.trainingPrograms[compKey]||{};
+  const general=apArr(byFam._all);
+  const specific=(famId&&byFam[famId])?apArr(byFam[famId]):[];
+  return [...new Set([...specific,...general])].map(String).filter(t=>t.trim());
+}
+function devPlanCell(item,gap,famId,interactive){
   ensureDevPlanShape();
   const kind=gapDevKind(gap);
   if(kind==="form"){
@@ -1554,12 +1562,9 @@ function devPlanCell(item,gap,famId){
       : `<span style="font-size:11px;color:var(--faint);font-style:italic">Admin has not uploaded the Conversational Planner form yet</span>`;
   }
   if(kind==="training"){
-    const byFam=state.cfg.devPlan.trainingPrograms[item.key]||{};
-    const general=byFam._all||[];
-    const specific=(famId&&byFam[famId])?byFam[famId]:[];
-    const list=[...new Set([...specific,...general])];
+    const list=trainingListFor(item.key,famId);
     if(!list.length) return `<span style="font-size:11px;color:var(--faint);font-style:italic">Admin has not uploaded a training list for this competency${famId?` (${esc(famName(famId))})`:""}</span>`;
-    return `<ul style="margin:0;padding-left:16px;font-size:11px;line-height:1.5">${list.map(t=>`<li>${esc(t)}</li>`).join("")}</ul>`;
+    return `<div style="display:flex;flex-direction:column;gap:7px">${list.map(t=>trainingItemHTML(item.key,t,interactive)).join("")}</div>`;
   }
   return `<span style="font-size:11px;color:var(--faint)">—</span>`;
 }
@@ -1608,7 +1613,7 @@ function competencyGapCard(){
       <td class="tnum" style="text-align:center">${e2??"—"}</td>
       <td class="tnum" style="text-align:center;font-weight:700;color:${highlight?"var(--accent)":(gap!=null?(gap<0?"var(--warn)":"var(--accent)"):"var(--faint)")}">${gap??"—"}</td>
       <td>${suggCell}</td>
-      <td>${devPlanCell(item,gap,famId)}</td>
+      <td>${devPlanCell(item,gap,famId,true)}</td>
     </tr>`;
   }).join("");
   return `<div class="card" style="padding:16px;margin-bottom:16px;overflow:hidden">
@@ -1630,7 +1635,7 @@ function competencyGapCard(){
 function viewDevelopment(){
   return viewEmpForm()+`<div class="between" style="margin-bottom:16px">
     <div><div class="h1">Individual Development Assessment</div>
-      <div style="font-size:13px" class="muted">Right Person · Right Seat (EOS) + Competency Gap Analysis + Development Action Plan</div></div>
+      <div style="font-size:13px" class="muted">Right Person · Right Seat (EOS) + Competency Gap Analysis + Road Map</div></div>
   </div>`+idaCard()+competencyGapCard()+actionPlanCard()+submitCard();
 }
 function wireDevelopment(){
@@ -1641,8 +1646,10 @@ function wireDevelopment(){
   const gn=document.querySelector("#view [data-gwcnotes]"); if(gn)gn.oninput=()=>setGwcNotes(gn.value);
   document.querySelectorAll("#view [data-rp]").forEach(b=>b.onclick=()=>{ const [f,v]=b.dataset.rp.split("|"); setRP(f,v); refreshDevelopment(); });
   const rpn=document.querySelector("#view [data-rpnotes]"); if(rpn)rpn.oninput=()=>setRPNotes(rpn.value);
+  document.querySelectorAll("#view [data-idause]").forEach(b=>b.onclick=()=>{ useIdaSuggestion(b.dataset.idause); refreshDevelopment(); });
   document.querySelectorAll("#view [data-imp]").forEach(b=>b.onclick=()=>{ const [k,n]=b.dataset.imp.split("|"); setItemField(k,"importance",Number(n)); refreshDevelopment(); });
   document.querySelectorAll("#view [data-remark]").forEach(t=>t.oninput=()=>setItemField(t.dataset.remark,"remark",t.value));
+  document.querySelectorAll("#view [data-trk]").forEach(sel=>sel.onchange=()=>{ setTrainingStatus(sel.dataset.trk,sel.dataset.trp,sel.value); refreshDevelopment(); });
   // The old "Development Plan — Generate summary" card was removed (spec E). Any devNotes already
   // saved stay untouched in the data and are still shown read-only on the Result page as archived notes.
   wireActionPlan(refreshDevelopment);
@@ -1772,7 +1779,7 @@ function reportDevBlock(){
   }).join("");
   return `<div style="margin-top:28px;border-top:2px solid var(--ink);padding-top:20px">
     <div style="font-size:18px;font-weight:700;letter-spacing:-.01em;margin-bottom:2px">Individual Development Assessment</div>
-    <div style="font-size:12.5px" class="muted">Right Person · Right Seat (EOS) + Competency Gap Analysis + Development Action Plan</div>
+    <div style="font-size:12.5px" class="muted">Right Person · Right Seat (EOS) + Competency Gap Analysis + Road Map</div>
     ${idaReportBlock()}
     <div style="font-size:12px;color:var(--sub);margin-bottom:8px">Job Progression Standard (b) calculated at ${jgNum!=null?`JG${jgNum}${jgRow?" · "+esc(famName(jgRow.fam)):""} (${src==="target"?"target grade":"current grade"})`:"—"}</div>
     <div style="border:1px solid var(--lineSoft);border-radius:10px;margin-bottom:16px;overflow:hidden">
@@ -1795,7 +1802,8 @@ function reportDevBlock(){
    competency object from scratch on every edit, so anything stored inside it would be wiped.
    Session-level keys are carried along untouched by older copies (patchSession merges).
    ===================================================================================== */
-const APP_VERSION="2026.10 · v5";
+const APP_VERSION="2026.12 · v5.1";
+const APP_BUILD="2026-12-15"; // bump on every new upload — triggers a one-time safety copy of the data (see backupBeforeNewVersion)
 const SCHEMA_VERSION=5;
 
 /* ---------- D. Role Expectations for the Target / aspired Job Grade ---------- */
@@ -1885,8 +1893,63 @@ const RS_CRITERIA=[
   ["capacity","Capacity to Do It","Has the time, knowledge, skill, and mental / emotional bandwidth to do the role well, now or with reasonable ramp-up."]
 ];
 const RATING_TEXT={plus:"+ (Yes)",pm:"+/- (Partly)",minus:"− (No)","":"Not rated"};
+// Suggested development plan per Right Person / Right Seat factor, for a +/- (Partly) or − (No) rating.
+// Shown as the NOTES placeholder, and written into NOTES automatically when a rating changes — but only
+// while NOTES is still blank or still holds the last auto-written suggestion, so an evaluator's own text
+// is never overwritten. (Which text was auto-written is tracked at session level in session.idaAuto.)
+const IDA_SUGGEST={
+  trust:{
+    pm:"Agree 2–3 specific work commitments with the immediate head and review follow-through in bi-weekly 1-on-1s. Coach on owning mistakes early and escalating issues openly. Review progress in 3 months.",
+    minus:"Hold a documented values conversation (Conversational Planner) on the specific integrity / reliability concerns. Set clear expectations with 30/60/90-day check-ins monitored by HR; apply the Code of Conduct if no improvement."},
+  together:{
+    pm:"Assign a cross-team task or project with a shared deliverable. Coach on sharing information and credit; gather peer feedback at the midpoint. Endorse for a Teamwork & Collaboration session.",
+    minus:"Address working-in-silos / non-cooperation in a documented coaching session. Pair with a peer buddy on a joint deliverable; immediate head gives weekly feedback for 60 days."},
+  better:{
+    pm:"Set one process-improvement goal for the quarter (e.g. a small Kaizen / lean idea). Ask for feedback after key tasks and share one learning at the team huddle each month.",
+    minus:"Discuss openness to feedback and change. Agree a personal improvement goal with measurable milestones; submit at least one improvement suggestion per month. Review in 60 days."},
+  get:{
+    pm:"Re-orient on the role's KPIs, priorities and how it links to unit goals (job description + process map walkthrough). Shadow an experienced peer for 2–4 weeks.",
+    minus:"Full role re-orientation with the immediate head. Close supervision with a weekly priorities check-in and SOP / process training; reassess understanding of the role in 60 days."},
+  want:{
+    pm:"Hold a career conversation to surface motivators and concerns. Link the role to the employee's career path (Target JG) and assign a stretch task they are interested in.",
+    minus:"Hold a candid career-fit discussion and explore internal mobility to a role that fits their aspirations. If staying, agree on commitment expectations and review in 30 days."},
+  capacity:{
+    pm:"Pinpoint the specific skill or workload gap. Endorse the matching training from the Competency Gap Analysis, rebalance workload or provide tools, and assign a mentor for 3 months.",
+    minus:"Structured skills-building plan (re-training / close supervision) with workload adjusted during ramp-up. If the gap persists after 90 days, consider redeployment to a better-fit seat."}
+};
+function idaSuggestedPlan(criteria,values){
+  const lines=[];
+  criteria.forEach(([field,label])=>{
+    const v=normGwcVal(values[field]||"");
+    if((v==="pm"||v==="minus") && IDA_SUGGEST[field]) lines.push(`• ${label} (${v==="pm"?"+/-":"−"}): ${IDA_SUGGEST[field][v]}`);
+  });
+  return lines.length?"SUGGESTED DEVELOPMENT PLAN\n"+lines.join("\n"):"";
+}
+function idaAuto(){ return Object.assign({rp:"",rs:""}, session().idaAuto||{}); }
+function rpSuggestion(){ return idaSuggestedPlan(RP_CRITERIA,rightPerson()); }
+function rsSuggestion(){ return idaSuggestedPlan(RS_CRITERIA,competency().gwc); }
+// After a rating changes: refresh NOTES with the new suggestion unless the evaluator has written their own.
+function syncIdaNotes(which){
+  const auto=idaAuto();
+  const cur=which==="rp"?String(rightPerson().notes||""):String(competency().gwc.notes||"");
+  if(cur.trim() && cur!==auto[which]) return; // evaluator's own text — leave it alone
+  const sug=which==="rp"?rpSuggestion():rsSuggestion();
+  if(sug===cur && auto[which]===sug) return;
+  if(which==="rp"){ const r=rightPerson(); r.notes=sug; patchSession({rightPerson:r}); }
+  else { const c=competency(); c.gwc.notes=sug; patchSession({competency:c}); }
+  auto[which]=sug; patchSession({idaAuto:auto});
+}
+function useIdaSuggestion(which){
+  const sug=which==="rp"?rpSuggestion():rsSuggestion(); if(!sug) return;
+  const cur=which==="rp"?String(rightPerson().notes||""):String(competency().gwc.notes||"");
+  const auto=idaAuto();
+  if(cur.trim() && cur!==auto[which] && !confirm("Replace the current notes with the suggested development plan?\n\nYour current notes will be overwritten.")) return;
+  if(which==="rp"){ const r=rightPerson(); r.notes=sug; patchSession({rightPerson:r}); }
+  else { const c=competency(); c.gwc.notes=sug; patchSession({competency:c}); }
+  auto[which]=sug; patchSession({idaAuto:auto});
+}
 function rightPerson(){ return Object.assign({trust:"",together:"",better:"",notes:""}, session().rightPerson||{}); }
-function setRP(field,val){ const r=rightPerson(); r[field]=(r[field]===val)?"":val; patchSession({rightPerson:r}); }
+function setRP(field,val){ const r=rightPerson(); r[field]=(r[field]===val)?"":val; patchSession({rightPerson:r}); syncIdaNotes("rp"); }
 function setRPNotes(v){ const r=rightPerson(); r.notes=v; patchSession({rightPerson:r}); }
 function fitStatus(vals,kind){
   const s=gwcStatus(vals);
@@ -1898,7 +1961,10 @@ function fitStatus(vals,kind){
 }
 function rightPersonStatus(){ const r=rightPerson(); return fitStatus([r.trust,r.together,r.better],"Right Person"); }
 function rightSeatStatus(){ const g=competency().gwc; return fitStatus([g.get,g.want,g.capacity],"Right Seat"); }
-function idaPanel(title,sub,criteria,values,attr,status,notesAttr,notesVal,notesPh){
+function idaPanel(title,sub,criteria,values,attr,status,notesAttr,notesVal,notesPh,which){
+  const sug=idaSuggestedPlan(criteria,values);
+  const showUse=sug && String(notesVal||"")!==sug;
+  const ph=sug||"Rate each criterion above — a suggested development plan appears here for every +/- or − rating.";
   const rows=criteria.map(([field,label,desc])=>{
     const val=normGwcVal(values[field]||"");
     return `<div style="padding:10px 0;border-top:1px solid var(--lineSoft)">
@@ -1919,8 +1985,12 @@ function idaPanel(title,sub,criteria,values,attr,status,notesAttr,notesVal,notes
       <span style="font-size:12.5px;font-weight:700;color:${status.color}">${esc(status.text)}</span>
     </div>
     <div style="margin-top:10px">
-      <div class="eyebrow" style="margin-bottom:6px">NOTES</div>
-      <textarea class="ev" ${notesAttr} style="min-height:60px" placeholder="${notesPh}">${esc(notesVal)}</textarea>
+      <div class="between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
+        <div class="eyebrow" style="margin:0">NOTES · SUGGESTED DEVELOPMENT PLAN</div>
+        ${showUse?`<button class="btn btn-ghost no-print" data-idause="${which}" style="padding:3px 9px;font-size:11px">↻ Use suggested plan</button>`:""}
+      </div>
+      <textarea class="ev" ${notesAttr} style="min-height:${sug?120:60}px" placeholder="${esc(ph)}">${esc(notesVal)}</textarea>
+      <div style="font-size:10.5px;color:var(--faint);margin-top:3px">Auto-filled from the +/- and − ratings above. Edit freely — once you type your own notes they are never overwritten.</div>
     </div>
   </div>`;
 }
@@ -1928,8 +1998,8 @@ function idaCard(){
   const rp=rightPerson(), g=competency().gwc;
   return `<div class="card" style="padding:16px;margin-bottom:16px">
     <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:stretch">
-      ${idaPanel("Right Person","Lives the PGB core values",RP_CRITERIA,rp,"data-rp",rightPersonStatus(),"data-rpnotes",rp.notes,"Observations behind the Right Person call…")}
-      ${idaPanel("Right Seat","GWC — Get It · Want It · Capacity to Do It (EOS)",RS_CRITERIA,g,"data-gwc",rightSeatStatus(),"data-gwcnotes",g.notes,"Observations behind the Right Seat call…")}
+      ${idaPanel("Right Person","Lives the PGB core values",RP_CRITERIA,rp,"data-rp",rightPersonStatus(),"data-rpnotes",rp.notes,"Observations behind the Right Person call…","rp")}
+      ${idaPanel("Right Seat","GWC — Get It · Want It · Capacity to Do It (EOS)",RS_CRITERIA,g,"data-gwc",rightSeatStatus(),"data-gwcnotes",g.notes,"Observations behind the Right Seat call…","rs")}
     </div>
   </div>`;
 }
@@ -1940,11 +2010,11 @@ function idaReportBlock(){
     <div class="between"><div style="font-size:14px;font-weight:700">${title}</div>
       <div class="row" style="gap:6px">${gwcMark(status.color,14,status.text)}<span style="font-size:12px;font-weight:700;color:${status.color}">${esc(status.text)}</span></div></div>
     <table style="margin-top:8px"><tbody>${criteria.map(([f,l])=>`<tr style="border-top:1px solid var(--lineSoft)"><td style="font-weight:600">${l}</td><td class="tnum" style="text-align:center;width:70px;font-weight:700;color:${gwcMarkColor(normGwcVal(vals[f]||""))}">${lbl(vals[f])}</td></tr>`).join("")}</tbody></table>
-    ${notes?`<div style="font-size:11.5px;color:var(--sub);line-height:1.5;margin-top:8px"><b>Notes: </b>${esc(notes)}</div>`:""}
+    ${notes?`<div style="font-size:11.5px;color:var(--sub);line-height:1.5;margin-top:8px;white-space:pre-wrap"><b>Notes / Suggested Development Plan: </b>${esc(notes)}</div>`:""}
   </div>`;
   return `<div class="r-col" style="display:flex;gap:16px;flex-wrap:wrap;margin:16px 0;align-items:stretch">
-    ${block("Right Person",RP_CRITERIA,rp,rightPersonStatus(),rp.notes)}
-    ${block("Right Seat",RS_CRITERIA,g,rightSeatStatus(),g.notes)}
+    ${block("Right Person",RP_CRITERIA,rp,rightPersonStatus(),rp.notes||rpSuggestion())}
+    ${block("Right Seat",RS_CRITERIA,g,rightSeatStatus(),g.notes||rsSuggestion())}
   </div>`;
 }
 
@@ -1984,7 +2054,7 @@ function apLog(id,field,from,to,by){ apMutate(ap=>{ const it=ap.items.find(x=>x.
 function apAdd(){ apMutate(ap=>{ const it=apBlankItem(apNewId()); it.history.push({at:Date.now(),by:actorName(),field:"entry",from:"",to:"Created"}); ap.items.push(it); }); }
 function apRemove(id){
   const ap=actionPlan(); const it=ap.items.find(x=>x.id===id); if(!it) return;
-  if(!apIsBlank(it) && !confirm(`Remove this development action?\n\n"${it.desc||"(no description)"}"\n\nIt will be kept in the audit history (Change History / Removed Entries in the Excel export).`)) return;
+  if(!apIsBlank(it) && !confirm(`Remove this Road Map entry?\n\n"${it.desc||"(no description)"}"\n\nIt will be kept in the audit history (Change History / Removed Entries in the Excel export).`)) return;
   ap.items=ap.items.filter(x=>x.id!==id);
   if(!apIsBlank(it)){ it.removedAt=Date.now(); it.removedBy=actorName(); it.history.push({at:Date.now(),by:actorName(),field:"entry",from:"",to:"Removed"}); ap.removed.push(it); }
   apSave(ap);
@@ -2015,8 +2085,8 @@ function apAdminRemoveYear(y){
 function apYearsAdminCard(){
   const custom=apConfiguredYears(); const ys=custom||apDefaultYears();
   return `<div class="card" style="padding:20px;margin-top:16px">
-    <div class="eyebrow" style="margin-bottom:8px">DEVELOPMENT ACTION PLAN · TARGET YEARS</div>
-    <p style="font-size:12.5px;color:var(--sub);line-height:1.5;margin:0 0 12px">These are the years evaluators can pick in the Target Year dropdown of every Development Action Plan entry.${custom?"":" Showing the default range — adding or removing a year saves your own list."}</p>
+    <div class="eyebrow" style="margin-bottom:8px">ROAD MAP · TARGET YEARS</div>
+    <p style="font-size:12.5px;color:var(--sub);line-height:1.5;margin:0 0 12px">These are the years evaluators can pick in the Target Year dropdown of every Road Map entry.${custom?"":" Showing the default range — adding or removing a year saves your own list."}</p>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">${ys.map(y=>`<span class="tnum" style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:4px 6px 4px 10px;border-radius:7px;background:var(--accentSoft);color:var(--accent)">${esc(y)}<button class="btn" data-apyeardel="${esc(y)}" title="Remove ${esc(y)}" style="background:transparent;border:none;color:var(--warn);padding:0 4px;cursor:pointer">✕</button></span>`).join("")}</div>
     <div class="row" style="gap:8px">
       <input id="apYearNew" class="inp" type="number" min="2000" max="2100" placeholder="e.g. ${Number(ys[ys.length-1])+1}" style="max-width:160px"/>
@@ -2072,7 +2142,7 @@ function actionPlanCard(){
   const incomplete=ap.items.filter(i=>!apIsBlank(i)&&(!i.desc.trim()||!i.indicator.trim()||!i.year||!i.quarter||!i.status)).length;
   return `<div class="card" style="padding:16px;margin-bottom:16px">
     <div class="between" style="margin-bottom:4px">
-      <div class="eyebrow">DEVELOPMENT ACTION PLAN</div>
+      <div class="eyebrow">ROAD MAP</div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
         <button id="apExport" class="btn btn-ghost" style="display:flex;align-items:center;gap:6px;padding:5px 11px;font-size:11.5px">⭳ Export (.xlsx)</button>
         <button id="apImport" class="btn btn-ghost" style="display:flex;align-items:center;gap:6px;padding:5px 11px;font-size:11.5px">⭱ Import (.xlsx)</button>
@@ -2084,7 +2154,7 @@ function actionPlanCard(){
     ${incomplete?`<div style="font-size:11.5px;color:var(--warn);margin-bottom:10px">${incomplete} entr${incomplete===1?"y is":"ies are"} missing a required field (description, success indicator, year, quarter or status).</div>`:""}
     <div>${ap.items.map(apEntryRow).join("")||`<div style="font-size:12px;color:var(--faint);font-style:italic;margin-bottom:10px">No entries yet.</div>`}</div>
     <div class="row" style="gap:10px;flex-wrap:wrap">
-      <button id="apAdd" class="btn btn-ghost" title="Add a development action" style="display:flex;align-items:center;gap:6px;padding:7px 14px;font-size:13px;border-style:dashed">＋ Add development action</button>
+      <button id="apAdd" class="btn btn-ghost" title="Add a Road Map entry" style="display:flex;align-items:center;gap:6px;padding:7px 14px;font-size:13px;border-style:dashed">＋ Add Road Map entry</button>
       ${ap.removed.length?`<span style="font-size:11px;color:var(--faint)">${ap.removed.length} removed entr${ap.removed.length===1?"y":"ies"} kept in the audit history (see Excel export).</span>`:""}
     </div>
   </div>`;
@@ -2133,15 +2203,15 @@ function exportActionPlan(){
   ap.items.concat(ap.removed).forEach(it=>it.history.forEach(h=>hist.push([it.id,it.desc,apFmt(h.at),h.by||"",AP_FIELD_LABELS[h.field]||(h.field==="entry"?"Entry":h.field),h.from||"",h.to||""])));
   const rem=[["Entry ID","Development Plan Description","Success Indicator","Target Year","Target Quarter","Status","Remarks","Removed","Removed By"]];
   ap.removed.forEach(it=>rem.push([it.id,it.desc,it.indicator,it.year,it.quarter,it.status,it.remarks,apFmt(it.removedAt),it.removedBy]));
-  const info=[["Employee",e.name||"(no employee selected)"],["Position",e.position||""],["Current Job Grade",e.currentJG||""],["Target / Aspired Job Grade",e.targetJG||""],["Business Unit",state.bu],["Exported",apFmt(Date.now())],["Exported By",actorName()],["Note","Edit the 'Development Action Plan' sheet and import it back. Keep the Entry ID column so existing rows update instead of duplicating; leave Entry ID blank for new rows. Status: Ongoing / On Hold / Completed (remarks required for On Hold). Quarter: Q1–Q4."]];
+  const info=[["Employee",e.name||"(no employee selected)"],["Position",e.position||""],["Current Job Grade",e.currentJG||""],["Target / Aspired Job Grade",e.targetJG||""],["Business Unit",state.bu],["Exported",apFmt(Date.now())],["Exported By",actorName()],["Note","Edit the 'Road Map' sheet and import it back. Keep the Entry ID column so existing rows update instead of duplicating; leave Entry ID blank for new rows. Status: Ongoing / On Hold / Completed (remarks required for On Hold). Quarter: Q1–Q4."]];
   const wb=XLSX.utils.book_new();
   const ws=XLSX.utils.aoa_to_sheet(rows); ws["!cols"]=[{wch:22},{wch:60},{wch:45},{wch:11},{wch:13},{wch:12},{wch:45},{wch:20},{wch:14},{wch:20},{wch:14}];
-  XLSX.utils.book_append_sheet(wb,ws,"Development Action Plan");
+  XLSX.utils.book_append_sheet(wb,ws,"Road Map");
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(hist),"Change History");
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rem),"Removed Entries");
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(info),"Info");
   const slug=String(e.name||"draft").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"draft";
-  XLSX.writeFile(wb,`development-action-plan-${slug}.xlsx`);
+  XLSX.writeFile(wb,`road-map-${slug}.xlsx`);
 }
 function apNormQuarter(v){ const q=String(v??"").trim().toUpperCase().replace(/^QUARTER\s*/,"").replace(/^Q\s*/,""); return /^[1-4]$/.test(q)?"Q"+q:(q?null:""); }
 function apNormStatus(v){ const s=String(v??"").toLowerCase().replace(/[^a-z]/g,""); if(!s) return ""; if(s==="ongoing"||s==="inprogress") return "Ongoing"; if(s==="onhold"||s==="hold") return "On Hold"; if(s==="completed"||s==="complete"||s==="done") return "Completed"; return null; }
@@ -2151,7 +2221,7 @@ function importActionPlan(file,refresh){
   const reader=new FileReader();
   reader.onload=()=>{
     let wb; try{ wb=XLSX.read(reader.result,{type:"array"}); }catch(err){ alert("Couldn't read that file — make sure it's a valid .xlsx file."); return; }
-    const sheetName=wb.SheetNames.find(n=>/action\s*plan|development/i.test(n))||wb.SheetNames[0];
+    const sheetName=wb.SheetNames.find(n=>/road\s*map|action\s*plan|development/i.test(n))||wb.SheetNames[0];
     const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{defval:""});
     if(!rows.length){ alert("That file doesn't contain any rows."); return; }
     const fk=(row,res)=>{ for(const re of res){ const k=Object.keys(row).find(k=>re.test(k)); if(k) return k; } return null; };
@@ -2179,7 +2249,7 @@ function importActionPlan(file,refresh){
       }
     });
     if(!added&&!updated){ alert(unchanged?"Nothing to import — every row already matches the current plan.":"No usable rows found. Use the columns from an exported plan: Development Plan Description, Success Indicator, Target Year, Target Quarter, Status, Remarks."); return; }
-    if(!confirm(`Import Development Action Plan from "${file.name}"?\n\n${added} new entr${added===1?"y":"ies"}, ${updated} updated${unchanged?`, ${unchanged} unchanged`:""}.${warnings.length?`\n\nWarnings:\n${warnings.slice(0,12).join("\n")}${warnings.length>12?`\n…and ${warnings.length-12} more`:""}`:""}\n\nExisting entries not in the file are kept. Every change is recorded in the change history.`)) return;
+    if(!confirm(`Import Road Map from "${file.name}"?\n\n${added} new entr${added===1?"y":"ies"}, ${updated} updated${unchanged?`, ${unchanged} unchanged`:""}.${warnings.length?`\n\nWarnings:\n${warnings.slice(0,12).join("\n")}${warnings.length>12?`\n…and ${warnings.length-12} more`:""}`:""}\n\nExisting entries not in the file are kept. Every change is recorded in the change history.`)) return;
     if(added) ap.items=ap.items.filter(it=>!(apIsBlank(it)&&!it.history.length&&!it.updatedAt)); // drop untouched blank placeholders
     apSave(ap);
     refresh();
@@ -2190,7 +2260,7 @@ function importActionPlan(file,refresh){
 function actionPlanReportBlock(){
   const ap=actionPlan(); const items=ap.items.filter(it=>!apIsBlank(it));
   return `<div style="margin-bottom:20px">
-    <div class="eyebrow" style="margin-bottom:6px">DEVELOPMENT ACTION PLAN</div>
+    <div class="eyebrow" style="margin-bottom:6px">ROAD MAP</div>
     ${items.length?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden"><table>
       <thead><tr style="background:var(--paper)"><th>#</th><th>Development Plan Description</th><th>Success Indicator</th><th style="text-align:center">Target</th><th style="text-align:center">Status</th><th>Remarks</th><th>Last Updated</th></tr></thead>
       <tbody>${items.map((it,i)=>`<tr style="border-top:1px solid var(--lineSoft)">
@@ -2202,8 +2272,218 @@ function actionPlanReportBlock(){
         <td style="white-space:pre-wrap;${it.status==="On Hold"&&!it.remarks.trim()?"color:var(--gwcRed);font-weight:600":""}">${it.remarks.trim()?esc(it.remarks):(it.status==="On Hold"?"Remarks required":'<span class="muted">—</span>')}</td>
         <td style="font-size:11px;color:var(--sub)">${esc(apFmt(it.updatedAt))}${it.updatedBy?`<br>${esc(it.updatedBy)}`:""}</td>
       </tr>`).join("")}</tbody></table></div>`
-      :`<div style="font-size:12px;color:var(--faint);font-style:italic">No development actions recorded yet.</div>`}
+      :`<div style="font-size:12px;color:var(--faint);font-style:italic">No Road Map entries recorded yet.</div>`}
   </div>`;
+}
+
+/* ---------- I. Training endorsement status (Endorsed / Completed) + L&D Training Tracker ----------
+   Saved per employee at SESSION level (session.trainingStatus), never inside session.competency, so an
+   older copy of this page still open somewhere carries it along untouched. Keyed "<competency>::<program>".
+   Changing a training status does NOT flag a submitted assessment as "Changed since submission" — it's
+   L&D follow-through, not part of the evaluation itself. */
+const TR_STATUSES=["Endorsed","Completed"];
+const TR_STATUS_COLOR={"Endorsed":"#2F6FB0","Completed":"#186A54"};
+function trKey(compKey,prog){ return compKey+"::"+prog; }
+function trainingStatusMap(sess){ const m=(sess||session()).trainingStatus; return (m&&typeof m==="object"&&!Array.isArray(m))?m:{}; }
+function trainingStatusOf(compKey,prog,sess){
+  const r=trainingStatusMap(sess)[trKey(compKey,prog)];
+  return r?Object.assign({status:""},r,{history:apArr(r.history)}):{status:"",history:[]};
+}
+function setTrainingStatus(compKey,prog,status){
+  if(!state.currentEmployeeId){ alert("Select an employee first — training status is saved against an employee so L&D can track it."); return false; }
+  status=TR_STATUSES.includes(status)?status:"";
+  const cur=trainingStatusOf(compKey,prog);
+  if((cur.status||"")===status) return false;
+  // Evaluators can only endorse (or withdraw an endorsement). Only L&D (Admin accounts) can mark a
+  // training Completed, and once it's Completed an evaluator can no longer change it.
+  if(!isLDUser()){
+    if(cur.status==="Completed"){ alert("This training was already marked Completed by L&D and can no longer be changed here."); return false; }
+    if(status==="Completed"){ alert("Only L&D can mark a training as Completed."); return false; }
+  }
+  const now=Date.now(), by=actorName();
+  const rec=Object.assign({},cur,{competency:compKey,program:prog,status,updatedAt:now,updatedBy:by});
+  if(status==="Endorsed"){ rec.endorsedAt=now; rec.endorsedBy=by; rec.completedAt=0; rec.completedBy=""; }
+  else if(status==="Completed"){ rec.completedAt=now; rec.completedBy=by; if(!rec.endorsedAt){ rec.endorsedAt=now; rec.endorsedBy=by; } }
+  else { rec.endorsedAt=0; rec.endorsedBy=""; rec.completedAt=0; rec.completedBy=""; }
+  rec.history=cur.history.concat([{at:now,by,from:cur.status||"",to:status||""}]).slice(-30);
+  const map=Object.assign({},trainingStatusMap()); map[trKey(compKey,prog)]=rec;
+  const k=sessionKey();
+  const s=state.sessions[k]||{selections:{},emp:{},evidence:{},competency:{}};
+  state.sessions[k]=Object.assign({},s,{trainingStatus:map}); // no lastEditAt stamp on purpose (see note above)
+  scheduleSave();
+  return true;
+}
+function isLDUser(){ return !!(authUser && authUser.role==="Admin"); }
+// L&D remarks on a training (e.g. batch / date attended / certificate). Editable by L&D only; shown
+// read-only on the evaluator's Development tab and on the Result page.
+function setTrainingRemarks(compKey,prog,text,logChange){
+  if(!isLDUser()||!state.currentEmployeeId) return false;
+  const cur=trainingStatusOf(compKey,prog);
+  const now=Date.now(), by=actorName();
+  const rec=Object.assign({},cur,{competency:compKey,program:prog,ldRemarks:String(text||""),ldRemarksAt:now,ldRemarksBy:by});
+  if(logChange) rec.history=cur.history.concat([{at:now,by,field:"remarks",from:logChange.from||"",to:String(text||"")}]).slice(-30);
+  const map=Object.assign({},trainingStatusMap()); map[trKey(compKey,prog)]=rec;
+  const k=sessionKey();
+  const s=state.sessions[k]||{selections:{},emp:{},evidence:{},competency:{}};
+  state.sessions[k]=Object.assign({},s,{trainingStatus:map});
+  scheduleSave();
+  return true;
+}
+function trRemarksBox(r){
+  const t=String(r.ldRemarks||"").trim(); if(!t) return "";
+  return `<div style="margin-top:4px;padding:5px 7px;border-radius:6px;background:var(--accentSoft);border:1px solid var(--lineSoft);font-size:10.5px;line-height:1.4;color:var(--ink);white-space:pre-wrap"><b style="color:var(--accent)">L&amp;D remarks:</b> ${esc(t)}${r.ldRemarksBy?`<div style="font-size:9.5px;color:var(--faint);margin-top:2px">${esc(r.ldRemarksBy)} · ${esc(apFmt(r.ldRemarksAt))}</div>`:""}</div>`;
+}
+function trPill(status){ const c=TR_STATUS_COLOR[status]; return status?`<span class="cmp-pill" style="background:${c};color:#fff;border:1px solid ${c}">${esc(status)}</span>`:`<span style="font-size:10.5px;color:var(--faint)">Not yet endorsed</span>`; }
+function trMeta(r){
+  const parts=[];
+  if(r.endorsedAt) parts.push(`Endorsed ${apFmt(r.endorsedAt)}${r.endorsedBy?" · "+r.endorsedBy:""}`);
+  if(r.completedAt) parts.push(`Completed ${apFmt(r.completedAt)}${r.completedBy?" · "+r.completedBy:""}`);
+  return parts.join("<br>");
+}
+function trainingItemHTML(compKey,prog,interactive){
+  const r=trainingStatusOf(compKey,prog);
+  const meta=r.status?`<div style="font-size:9.5px;color:var(--faint);margin-top:2px">${esc(trMeta(r)).replace(/&lt;br&gt;/g,"<br>")}</div>`:"";
+  if(!interactive) return `<div style="font-size:11px;line-height:1.4">• ${esc(prog)} ${r.status?trPill(r.status):""}${trRemarksBox(r)}</div>`;
+  // Completed (set by L&D) is locked on the evaluator side — status and L&D remarks are read-only here.
+  if(r.status==="Completed") return `<div style="font-size:11px;line-height:1.35">
+    <div style="font-weight:600">• ${esc(prog)}</div>
+    <div style="margin-top:3px">${trPill("Completed")} <span style="font-size:9.5px;color:var(--faint)">🔒 set by L&amp;D</span></div>
+    ${meta}${trRemarksBox(r)}
+  </div>`;
+  const c=TR_STATUS_COLOR[r.status];
+  const noEmp=!state.currentEmployeeId;
+  return `<div style="font-size:11px;line-height:1.35">
+    <div style="font-weight:600">• ${esc(prog)}</div>
+    <select class="inp" data-trk="${esc(compKey)}" data-trp="${esc(prog)}" ${noEmp?'disabled title="Select an employee first"':""} style="margin-top:3px;padding:3px 6px;font-size:10.5px;${c?`background:${c};color:#fff;border-color:${c};font-weight:700`:""}">
+      <option value="" style="color:var(--ink);background:#fff">— Not endorsed —</option>
+      <option value="Endorsed" ${r.status==="Endorsed"?"selected":""} style="color:var(--ink);background:#fff">Endorse to L&amp;D</option>
+    </select>
+    ${meta}${trRemarksBox(r)}
+  </div>`;
+}
+// Suggested trainings for whichever employee is in context — same Gap Evaluation rule as the Development
+// tab (gap of −5 or worse → that competency's training list for the employee's job family).
+function suggestedTrainingsCtx(){
+  const {jgNum}=resolveAssessJG();
+  const std=jgNum!=null?standardForTargetJG(jgNum):null;
+  const jgRow=jgNum!=null?state.cfg.jg.find(r=>r.jg===jgNum):null; const famId=jgRow?jgRow.fam:null;
+  const out=[];
+  COMP_ITEMS.forEach(item=>{
+    const a=effectiveImportance(item.key).value; const autoD=actualFromEval(item);
+    if(autoD==null||!a||!std) return; // only once the competency has actually been rated
+    const gap=a*autoD-a*std;
+    if(gapDevKind(gap)!=="training") return;
+    trainingListFor(item.key,famId).forEach(p=>out.push({item,gap,program:p}));
+  });
+  return out;
+}
+let trUnit="_all", trFilter="all", trComp="_all", trSearch="";
+function trackerRows(unit){
+  ensureEmployeesShape();
+  unit=unit||trUnit;
+  let recs=state.cfg.employees.slice();
+  if(unit!=="_all") recs=recs.filter(r=>r.department&&sameUnit(r.department,unit));
+  const rows=[];
+  recs.forEach(rec=>{
+    const sess=state.sessions["emp:"+rec._id]; if(!sess) return;
+    withEmpContext(rec,()=>{
+      const seen=new Set();
+      const base={rec,name:employeeFullName(rec),position:rec.position||"",unit:state.bu,targetJG:emp().targetJG||""};
+      suggestedTrainingsCtx().forEach(s=>{
+        const k=trKey(s.item.key,s.program); if(seen.has(k)) return; seen.add(k);
+        const r=trainingStatusOf(s.item.key,s.program,sess);
+        rows.push(Object.assign({},base,r,{compKey:s.item.key,comp:s.item.label,program:s.program,gap:s.gap,recommended:true}));
+      });
+      // Anything already endorsed/completed stays on L&D's list even if the gap has since closed.
+      Object.keys(trainingStatusMap(sess)).forEach(k=>{
+        if(seen.has(k)) return; const raw=trainingStatusMap(sess)[k]; if(!raw||!raw.status) return;
+        const ck=raw.competency||k.split("::")[0]; const prog=raw.program||k.slice(ck.length+2);
+        const it=COMP_ITEMS.find(x=>x.key===ck);
+        rows.push(Object.assign({},base,trainingStatusOf(ck,prog,sess),{compKey:ck,comp:it?it.label:ck,program:prog,gap:it?compGapRow(it).gap:null,recommended:false}));
+      });
+    });
+  });
+  return rows;
+}
+function trFiltered(rows){
+  const q=trSearch.trim().toLowerCase();
+  return rows.filter(r=>(trFilter==="all"||(trFilter==="pending"?!r.status:r.status===trFilter))
+    && (trComp==="_all"||r.compKey===trComp)
+    && (!q||[r.name,r.program,r.position,r.unit].join(" ").toLowerCase().includes(q)));
+}
+function adminTrainingTracker(){
+  const all=trackerRows(); const rows=trFiltered(all);
+  const pending=all.filter(r=>!r.status).length, endorsed=all.filter(r=>r.status==="Endorsed").length, completed=all.filter(r=>r.status==="Completed").length;
+  const empE=new Set(all.filter(r=>r.status==="Endorsed").map(r=>r.rec._id)).size, empC=new Set(all.filter(r=>r.status==="Completed").map(r=>r.rec._id)).size;
+  const unitOpts=`<option value="_all" ${trUnit==="_all"?"selected":""}>All business units</option>`+state.cfg.businessUnits.map(u=>`<option ${u===trUnit?"selected":""}>${esc(u)}</option>`).join("");
+  const compOpts=`<option value="_all">All competencies</option>`+COMP_ITEMS.map(i=>`<option value="${i.key}" ${trComp===i.key?"selected":""}>${esc(i.label)}</option>`).join("");
+  const byProg={}; all.forEach(r=>{ const p=byProg[r.program]=byProg[r.program]||{pending:[],Endorsed:[],Completed:[]}; p[r.status||"pending"].push(r.name); });
+  const progRows=Object.keys(byProg).sort((a,b)=>(byProg[b].Endorsed.length-byProg[a].Endorsed.length)||a.localeCompare(b)).map(p=>{ const x=byProg[p];
+    return `<tr style="border-top:1px solid var(--lineSoft)"><td style="font-weight:600">${esc(p)}</td>
+      <td class="tnum" style="text-align:center">${x.pending.length}</td>
+      <td class="tnum" style="text-align:center;font-weight:700;color:${TR_STATUS_COLOR.Endorsed}">${x.Endorsed.length}</td>
+      <td class="tnum" style="text-align:center;font-weight:700;color:${TR_STATUS_COLOR.Completed}">${x.Completed.length}</td>
+      <td style="font-size:11px;color:var(--sub)">${esc(x.Endorsed.join(", "))||'<span class="muted">—</span>'}</td></tr>`; }).join("");
+  const fbtn=(k,l,n)=>`<button class="btn" data-trf="${k}" style="padding:5px 11px;font-size:12px;border-radius:7px;border:1px solid ${trFilter===k?"var(--ink)":"var(--line)"};background:${trFilter===k?"var(--ink)":"var(--card)"};color:${trFilter===k?"#fff":"var(--sub)"}">${l} <b class="tnum">${n}</b></button>`;
+  return `<div class="row no-print" style="gap:10px;flex-wrap:wrap;margin-bottom:16px">
+      <select id="trUnit" class="inp" style="max-width:220px">${unitOpts}</select>
+      <select id="trComp" class="inp" style="max-width:240px">${compOpts}</select>
+      <input id="trSearch" class="inp" placeholder="Search employee or training…" value="${esc(trSearch)}" style="max-width:240px"/>
+      <button id="trExport" class="btn btn-ghost" style="padding:7px 12px;font-size:12.5px">⭳ Export for L&amp;D (.xlsx)</button>
+    </div>
+    <div class="row" style="gap:12px;flex-wrap:wrap;margin-bottom:16px;align-items:stretch">
+      ${kpiTile("SUGGESTED · NOT YET ENDORSED",pending,"from the Competency Gap Analysis (gap −5 or worse)","var(--gwcOrange)")}
+      ${kpiTile("ENDORSED TO L&D",endorsed,`${empE} employee(s) awaiting training`,TR_STATUS_COLOR.Endorsed)}
+      ${kpiTile("COMPLETED",completed,`${empC} employee(s) completed`,TR_STATUS_COLOR.Completed)}
+      ${kpiTile("COMPLETION RATE",(endorsed+completed)?Math.round(completed/(endorsed+completed)*100)+"%":"—","of endorsed trainings")}
+    </div>
+    ${dashSection("By training program","Who is endorsed for each program — use this to batch participants into the training calendar.",
+      progRows?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden"><table><thead><tr style="background:var(--paper)"><th>Training Program</th><th style="text-align:center">Not yet endorsed</th><th style="text-align:center">Endorsed</th><th style="text-align:center">Completed</th><th>Endorsed employees (awaiting training)</th></tr></thead><tbody>${progRows}</tbody></table></div>`
+      :`<div style="font-size:12.5px;color:var(--faint)">No suggested trainings yet. They appear here once an employee's Competency Gap Analysis shows a gap of −5 or worse for a competency that has programs in the Training Program Library.</div>`)}
+    ${dashSection("Employee training list","One line per employee × suggested training. Evaluators endorse from the Development tab; L&amp;D marks Completed and adds remarks here. Once Completed, the evaluator sees it locked with your remarks.",
+      `<div class="row no-print" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">${fbtn("all","All",all.length)}${fbtn("pending","Not yet endorsed",pending)}${fbtn("Endorsed","Endorsed",endorsed)}${fbtn("Completed","Completed",completed)}</div>
+      <div style="overflow-x:auto;border:1px solid var(--lineSoft);border-radius:10px"><table style="min-width:960px">
+        <thead><tr style="background:var(--paper)"><th>Employee</th><th>Unit</th><th>Competency</th><th style="text-align:center">Gap</th><th>Training Program</th><th>Status</th><th style="min-width:200px">L&amp;D Remarks <span style="font-weight:400;color:var(--faint)">(shown to evaluator)</span></th><th>Endorsed / Completed</th><th></th></tr></thead>
+        <tbody>${rows.map(r=>`<tr style="border-top:1px solid var(--lineSoft)">
+          <td><div style="font-weight:600">${esc(r.name)}</div><div style="font-size:10.5px;color:var(--faint)">${esc(r.position)}${r.targetJG?" · target "+esc(r.targetJG):""}</div></td>
+          <td style="font-size:11.5px">${esc(r.unit)}</td>
+          <td style="font-size:11.5px">${esc(r.comp)}</td>
+          <td class="tnum" style="text-align:center;color:var(--gwcRed);font-weight:700">${r.gap??"—"}</td>
+          <td style="font-size:12px;font-weight:600">${esc(r.program)}${r.recommended?"":`<div style="font-size:10px;color:var(--faint);font-weight:400">No longer suggested by the current gap</div>`}</td>
+          <td><select class="inp" data-trrow="${esc(r.rec._id)}" data-trk="${esc(r.compKey)}" data-trp="${esc(r.program)}" style="padding:4px 6px;font-size:11.5px;min-width:170px;max-width:180px;${r.status?`background:${TR_STATUS_COLOR[r.status]};color:#fff;border-color:${TR_STATUS_COLOR[r.status]};font-weight:700`:""}">
+            <option value="" style="color:var(--ink);background:#fff">— Not yet endorsed —</option>${TR_STATUSES.map(s=>`<option value="${s}" ${r.status===s?"selected":""} style="color:var(--ink);background:#fff">${s}</option>`).join("")}</select></td>
+          <td><textarea class="ev" data-trrem="${esc(r.rec._id)}" data-trk="${esc(r.compKey)}" data-trp="${esc(r.program)}" style="min-height:40px;font-size:11.5px;width:100%" placeholder="e.g. Attended Batch 2, Jan 20 2027 — certificate on file">${esc(r.ldRemarks||"")}</textarea></td>
+          <td style="font-size:10.5px;color:var(--sub)">${trMeta(r).split("<br>").map(esc).join("<br>")||'<span class="muted">—</span>'}</td>
+          <td class="no-print"><button class="btn btn-ghost" data-dashopen="${esc(r.rec._id)}" style="padding:4px 10px;font-size:11.5px">Open</button></td>
+        </tr>`).join("")||`<tr><td colspan="9" style="color:var(--faint);font-style:italic">No trainings match this filter.</td></tr>`}</tbody>
+      </table></div>`)}`;
+}
+function trExportRows(list){ return list.map(r=>[r.name,r.position,r.unit,r.targetJG,r.comp,r.gap??"",r.program,r.status||"Not yet endorsed",r.recommended?"Yes":"No",apFmt(r.endorsedAt),r.endorsedBy||"",apFmt(r.completedAt),r.completedBy||"",r.ldRemarks||""]); }
+function exportTrainingTracker(){
+  if(typeof XLSX==="undefined"){ alert("Excel export isn't available right now — check your connection and try again."); return; }
+  const all=trackerRows();
+  const head=["Employee","Position","Business Unit","Target JG","Competency","Gap Evaluation","Training Program","Status","Still suggested by current gap","Endorsed On","Endorsed By","Completed On","Completed By","L&D Remarks"];
+  const wb=XLSX.utils.book_new();
+  [["Endorsed",all.filter(r=>r.status==="Endorsed")],["Completed",all.filter(r=>r.status==="Completed")],["Not yet endorsed",all.filter(r=>!r.status)],["All",all]]
+    .forEach(([n,l])=>{ const ws=XLSX.utils.aoa_to_sheet([head,...trExportRows(l)]); ws["!cols"]=[{wch:28},{wch:24},{wch:18},{wch:10},{wch:26},{wch:8},{wch:40},{wch:16},{wch:12},{wch:20},{wch:14},{wch:20},{wch:14}]; XLSX.utils.book_append_sheet(wb,ws,n); });
+  XLSX.writeFile(wb,`ld-training-tracker-${trUnit==="_all"?"all-units":trUnit.replace(/[^A-Za-z0-9]+/g,"-")}-${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+function wireTrainingTracker(){
+  const u=document.getElementById("trUnit"); if(u) u.onchange=()=>{ trUnit=u.value; renderView(); };
+  const c=document.getElementById("trComp"); if(c) c.onchange=()=>{ trComp=c.value; renderView(); };
+  const s=document.getElementById("trSearch"); if(s){ s.oninput=()=>{ trSearch=s.value; clearTimeout(s._t); s._t=setTimeout(()=>{ renderView(); const n=document.getElementById("trSearch"); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } },350); }; }
+  const ex=document.getElementById("trExport"); if(ex) ex.onclick=exportTrainingTracker;
+  document.querySelectorAll("#view [data-trf]").forEach(b=>b.onclick=()=>{ trFilter=b.dataset.trf; renderView(); });
+  document.querySelectorAll("#view [data-trrem]").forEach(t=>{
+    t.onfocus=()=>{ t._from=t.value; };
+    t.oninput=()=>{ const rec=findEmployeeById(t.dataset.trrem); if(rec) withEmpContext(rec,()=>setTrainingRemarks(t.dataset.trk,t.dataset.trp,t.value)); };
+    t.onchange=()=>{ const rec=findEmployeeById(t.dataset.trrem); if(rec && t._from!==t.value) withEmpContext(rec,()=>setTrainingRemarks(t.dataset.trk,t.dataset.trp,t.value,{from:t._from})); t._from=t.value; };
+  });
+  document.querySelectorAll("#view [data-trrow]").forEach(sel=>sel.onchange=()=>{
+    const rec=findEmployeeById(sel.dataset.trrow); if(!rec) return;
+    withEmpContext(rec,()=>setTrainingStatus(sel.dataset.trk,sel.dataset.trp,sel.value));
+    renderView();
+  });
 }
 
 /* ---------- H. Data protection: restore points, validated migration, push guard ---------- */
@@ -2213,10 +2493,10 @@ function backupKey(ts){ return "progression:backup:"+ts; }
 function listLocalBackups(){ try{ const v=JSON.parse(localStorage.getItem(KEY_BACKUP_INDEX)||"[]"); return Array.isArray(v)?v:[]; }catch(e){ return []; } }
 function dataCounts(cfg,sessions){
   cfg=cfg||{}; const ss=sessions||{};
-  let actionItems=0; Object.values(ss).forEach(x=>{ if(x&&x.actionPlan) actionItems+=apArr(x.actionPlan.items).length+apArr(x.actionPlan.removed).length; });
+  let actionItems=0, trainingRecs=0; Object.values(ss).forEach(x=>{ if(x&&x.actionPlan) actionItems+=apArr(x.actionPlan.items).length+apArr(x.actionPlan.removed).length; if(x&&x.trainingStatus&&typeof x.trainingStatus==="object") trainingRecs+=Object.values(x.trainingStatus).filter(r=>r&&r.status).length; });
   return {users:apArr(cfg.users).length, employees:apArr(cfg.employees).length, units:apArr(cfg.businessUnits).length,
     sessions:Object.keys(ss).length, roleExpUnits:Object.keys(cfg.roleExpectations||{}).length,
-    trainingComps:Object.keys((cfg.devPlan&&cfg.devPlan.trainingPrograms)||{}).length, actionItems};
+    trainingComps:Object.keys((cfg.devPlan&&cfg.devPlan.trainingPrograms)||{}).length, actionItems, trainingRecs};
 }
 function createLocalBackup(reason){
   const ts=Date.now();
@@ -2277,6 +2557,30 @@ async function cloudBackupBeforeUpgrade(raw){
     await ref.set({savedAt:Date.now(), appVersion:APP_VERSION, data:raw});
   }catch(err){ console.warn("Cloud pre-upgrade backup skipped (database rules may not allow it):",err); }
 }
+// ---- New-version safety copies (one per uploaded build) ----------------------------------------
+// Every time a new copy of this file is uploaded (APP_BUILD changes), the very first device that opens
+// it takes (1) a local restore point (Admin → Backup & Restore) and (2) a one-time copy of the shared
+// cloud data in a sibling node, BEFORE anything is changed. Normal saves never touch either copy.
+// Storage keys and the Firebase node are deliberately unchanged between versions, so uploading a new
+// build never starts from an empty slate — it reads the same saved/synced data as before.
+const KEY_LAST_APP_BUILD="progression:lastAppBuild:v1";
+function localRestorePointForNewVersion(){
+  try{
+    if(localStorage.getItem(KEY_LAST_APP_BUILD)===APP_BUILD) return;
+    const c=dataCounts(state.cfg,state.sessions);
+    if(c.users||c.employees||c.sessions) createLocalBackup(`Automatic restore point before first run of version ${APP_VERSION} (build ${APP_BUILD})`);
+    localStorage.setItem(KEY_LAST_APP_BUILD,APP_BUILD);
+  }catch(e){}
+}
+async function cloudBackupBeforeNewVersion(raw){
+  try{
+    if(!raw||!raw.cfg) return;
+    const ref=firebase.database().ref(FIREBASE_SYNC_PATH+"_backups/pre_build_"+APP_BUILD.replace(/[^0-9A-Za-z_-]/g,"_"));
+    const ex=await ref.child("savedAt").once("value");
+    if(ex.exists()) return;
+    await ref.set({savedAt:Date.now(), appVersion:APP_VERSION, data:raw});
+  }catch(err){ console.warn("Cloud new-version backup skipped (database rules may not allow it):",err); }
+}
 let _cloudHigh={users:0,sessions:0};
 function noteCloudCounts(data){
   const c=dataCounts(data&&data.cfg,data&&data.sessions);
@@ -2306,7 +2610,7 @@ function restoreFromSnapshot(snap,label){
   if(!snap||!snap.cfg||!snap.cfg.frameworks||!Array.isArray(snap.cfg.businessUnits)){ alert("That backup doesn't look like a Role Profile backup (framework data is missing). Nothing was changed."); return; }
   const c=dataCounts(snap.cfg,snap.sessions), cur=dataCounts(state.cfg,state.sessions);
   const line=(k,l)=>`${l}: ${cur[k]} now → ${c[k]} after restore`;
-  if(!confirm(`Restore ${label}?\n\n${[line("users","User accounts"),line("employees","Employees"),line("sessions","Saved evaluations"),line("actionItems","Development action entries")].join("\n")}\n\nThis replaces the shared data for EVERYONE. A restore point of the current data is saved first, so this can be undone from this same panel.`)) return;
+  if(!confirm(`Restore ${label}?\n\n${[line("users","User accounts"),line("employees","Employees"),line("sessions","Saved evaluations"),line("actionItems","Road Map entries")].join("\n")}\n\nThis replaces the shared data for EVERYONE. A restore point of the current data is saved first, so this can be undone from this same panel.`)) return;
   createLocalBackup("Automatic restore point before restoring "+label);
   state.cfg=JSON.parse(JSON.stringify(snap.cfg));
   state.sessions=JSON.parse(JSON.stringify(snap.sessions||{}));
@@ -2328,7 +2632,7 @@ function adminBackup(){
     <div class="eyebrow" style="margin-bottom:8px">CURRENT DATA · APP ${esc(APP_VERSION)} · DATA SCHEMA v${Number(state.cfg.schemaVersion)||0}</div>
     <div class="row" style="gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--sub);margin-bottom:12px">
       <span><b>${cur.users}</b> user accounts</span><span><b>${cur.employees}</b> employees</span><span><b>${cur.units}</b> business units</span>
-      <span><b>${cur.sessions}</b> saved evaluations</span><span><b>${cur.actionItems}</b> development action entries</span><span><b>${cur.trainingComps}</b> competencies with training programs</span>
+      <span><b>${cur.sessions}</b> saved evaluations</span><span><b>${cur.actionItems}</b> Road Map entries</span><span><b>${cur.trainingComps}</b> competencies with training programs</span>
     </div>
     <p style="font-size:12.5px;color:var(--sub);line-height:1.5;margin:0 0 12px">Download a full backup before every GitHub deployment or major change. Updates to this tool only <b>add</b> fields — existing records are never renamed or deleted — and a restore point is taken automatically before any data upgrade, once a day, and before every restore. Restore points are kept in this browser (last ${MAX_LOCAL_BACKUPS}); the first device to open a new version also saves a one-time copy of the online data under <code>${esc(FIREBASE_SYNC_PATH)}_backups</code> in Firebase.</p>
     <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -2398,8 +2702,8 @@ function submitChecklist(){
     [`Evaluate the position — every sub-section has a level (${answered}/${totalSubs})`, answered===totalSubs],
     ["Right Person — all 3 criteria rated", rpDone],
     ["Right Seat — all 3 criteria rated", rsDone],
-    ["Development Action Plan — at least one complete entry", complete.length>0],
-    ["Development Action Plan — every entry has description, success indicator, year, quarter and status", items.length>0 && complete.length===items.length],
+    ["Road Map — at least one complete entry", complete.length>0],
+    ["Road Map — every entry has description, success indicator, year, quarter and status", items.length>0 && complete.length===items.length],
     ["On Hold entries have remarks", holdNoRemarks===0]
   ];
 }
@@ -2574,7 +2878,8 @@ function adminDashboard(){
     ${kpiTile("SUBMITTED",submitted,`${pct(submitted,n)} completion${changed?` · ${changed} changed since submission`:""}`,"var(--gwcGreen)")}
     ${kpiTile("IN PROGRESS",inProg,`${notStarted} not started`,"var(--gwcOrange)")}
     ${kpiTile("READY NOW FOR TARGET GRADE",ready,`${pct(ready,rows.filter(r=>r.readiness!=="na").length)} of assessed`,"var(--accent)")}
-    ${kpiTile("DEVELOPMENT ACTIONS",acts.length,`${pct(done,acts.length)} completed`)}
+    ${kpiTile("ROAD MAP ACTIONS",acts.length,`${pct(done,acts.length)} completed`)}
+    ${(()=>{ const tr=trackerRows(dashUnit); const en=tr.filter(r=>r.status==="Endorsed").length, co=tr.filter(r=>r.status==="Completed").length; return kpiTile("TRAININGS ENDORSED",en,`${co} completed · see L&amp;D Training Tracker`,TR_STATUS_COLOR.Endorsed); })()}
     ${kpiTile("OVERDUE ACTIONS",overdue.length,`${hold.length} on hold · ${noPlan} assessed with no plan`,overdue.length?"var(--gwcRed)":"var(--ink)")}
   </div>`;
 
@@ -2605,7 +2910,7 @@ function adminDashboard(){
   const maxQ=Math.max(1,...qs.map(x=>acts.filter(a=>a.year===x.y&&a.quarter===x.q&&a.status!=="Completed").length));
   const timeline=qs.map(x=>{ const l=acts.filter(a=>a.year===x.y&&a.quarter===x.q&&a.status!=="Completed"); return hbar(`${x.q} ${x.y}`,l.length,maxQ,"#2F6FB0",`${x.q} ${x.y}: ${l.map(a=>a.emp.name+" — "+a.desc).join("; ")||"none"}`); }).join("");
   const listRows=(list,showRemarks)=>list.length?`<div style="border:1px solid var(--lineSoft);border-radius:10px;overflow:hidden;margin-top:6px"><table><thead><tr style="background:var(--paper)"><th>Employee</th><th>Action</th><th>Success Indicator</th><th>Target</th><th>Status</th>${showRemarks?"<th>Remarks</th>":""}</tr></thead><tbody>${list.slice(0,15).map(a=>`<tr style="border-top:1px solid var(--lineSoft)"><td style="font-weight:600">${esc(a.emp.name)}</td><td>${esc(a.desc)}</td><td style="color:var(--sub)">${esc(a.indicator||"—")}</td><td class="tnum" style="white-space:nowrap">${esc(a.quarter)} ${esc(a.year)}</td><td><span class="cmp-pill" style="background:${AP_STATUS_COLOR[a.status]||"#999"};color:#fff">${esc(a.status||"—")}</span></td>${showRemarks?`<td style="${a.remarks.trim()?"":"color:var(--gwcRed);font-weight:600"}">${esc(a.remarks.trim()||"Remarks missing")}</td>`:""}</tr>`).join("")}</tbody></table></div>${list.length>15?`<div style="font-size:11px;color:var(--faint);margin-top:4px">+${list.length-15} more in the Excel export</div>`:""}`:`<div style="font-size:12px;color:var(--faint);font-style:italic;margin-top:6px">None.</div>`;
-  const apSec=dashSection("Development action plan tracking","Status of every action across the evaluated population, what's due in the next six quarters, and what needs follow-up.",
+  const apSec=dashSection("Road Map tracking","Status of every action across the evaluated population, what's due in the next six quarters, and what needs follow-up.",
     `${stackBar(apParts,acts.length)}
     <div class="flexwrap" style="margin-top:16px;gap:24px">
       <div style="flex:1 1 340px;min-width:280px"><div class="eyebrow" style="margin-bottom:6px">OPEN ACTIONS DUE BY QUARTER</div>${timeline}</div>
@@ -2653,7 +2958,8 @@ function exportDashboard(){
   const acts=[["Employee","Business Unit","Development Plan Description","Success Indicator","Target Year","Target Quarter","Status","Remarks","Overdue","Last Updated","Updated By"]];
   rows.forEach(r=>r.acts.forEach(a=>acts.push([r.name,r.unit,a.desc,a.indicator||"",a.year,a.quarter,a.status,a.remarks,a.overdue?"Yes":"",apFmt(a.updatedAt),a.updatedBy])));
   const wb=XLSX.utils.book_new();
-  [["Employees",emp],["Training Needs",tna],["Competency Gaps",gaps],["Action Plans",acts]].forEach(([n,d])=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(d),n));
+  const trk=[["Employee","Position","Business Unit","Target JG","Competency","Gap Evaluation","Training Program","Status","Still suggested by current gap","Endorsed On","Endorsed By","Completed On","Completed By","L&D Remarks"],...trExportRows(trackerRows(dashUnit))];
+  [["Employees",emp],["Training Needs",tna],["Competency Gaps",gaps],["Road Map",acts],["Training Endorsements",trk]].forEach(([n,d])=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(d),n));
   XLSX.writeFile(wb,`ld-dashboard-${dashUnit==="_all"?"all-units":dashUnit.replace(/[^A-Za-z0-9]+/g,"-")}-${new Date().toISOString().slice(0,10)}.xlsx`);
 }
 function wireDashboard(){
@@ -2707,10 +3013,11 @@ function resetAdminPanelToDefault(panel){
   renderBU(); renderView();
 }
 function viewAdmin(){
-  const panels=[["dashboard","L&D Dashboard"],["weights","Definitions & Weights"],["mult","Family Multipliers"],["bands","Grade Bands"],["roleexp","Role Expectations"],["importance","Competency Importance"],["devplan","Training Program Library"],["employees","Employees"],["units","Business Units"],["users","Users & Access"],["backup","Backup & Restore"]];
+  const panels=[["dashboard","L&D Dashboard"],["training","L&D Training Tracker"],["weights","Definitions & Weights"],["mult","Family Multipliers"],["bands","Grade Bands"],["roleexp","Role Expectations"],["importance","Competency Importance"],["devplan","Training Program Library"],["employees","Employees"],["units","Business Units"],["users","Users & Access"],["backup","Backup & Restore"]];
   const tabs=panels.map(([id,lbl])=>`<button class="btn" data-apanel="${id}" style="padding:6px 12px;font-size:12.5px;border-radius:7px;background:${adminPanel===id?"var(--ink)":"var(--card)"};color:${adminPanel===id?"#fff":"var(--sub)"};border:1px solid ${adminPanel===id?"var(--ink)":"var(--line)"}">${lbl}</button>`).join("");
   let body="";
   if(adminPanel==="dashboard") body=adminDashboard();
+  else if(adminPanel==="training") body=adminTrainingTracker();
   else if(adminPanel==="weights") body=adminWeights();
   else if(adminPanel==="mult") body=adminMult();
   else if(adminPanel==="bands") body=adminBands();
@@ -3353,6 +3660,7 @@ function wireAdmin(){
   wireAdminBackup();
   wireApYears();
   wireDashboard();
+  wireTrainingTracker();
 }
 function updateMultLabels(){ const m=familyMultipliers(); m.forEach((f,i)=>{ const el=document.getElementById("mult-eff-"+i); if(el)el.textContent="×"+f.mult; }); }
 
@@ -3367,6 +3675,7 @@ async function init(){
   if(lu)_lastKnownUpdatedAt=lu; // what this device last confirmed was live — see the stale-write guard in pushToCloud()
   ensureAllShapes();
   migrateLegacySessions();
+  if(hadLocalCache) localRestorePointForNewVersion(); // one restore point per newly uploaded build
   if(hadLocalCache) runSchemaMigration(); // additive, validated, with an automatic local restore point first
 
   // Restore a previously-signed-in account on THIS device/browser, if that account still exists —
